@@ -102,6 +102,91 @@ function Test-DevicePing {
     Write-Host "Ping OK: $pingLatency ms (<= $TimeoutMs ms)." -ForegroundColor Green
 }
 
+function Invoke-AdbCapture {
+    param(
+        [string[]]$Arguments,
+        [double]$TimeoutMs = 2000
+    )
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = "adb"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    foreach ($arg in $Arguments) {
+        $psi.ArgumentList.Add($arg)
+    }
+
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        if (-not $proc) {
+            return [pscustomobject]@{ TimedOut = $false; ExitCode = -1; Output = "" }
+        }
+
+        $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+
+        $hasExited = $proc.WaitForExit([int]$TimeoutMs)
+        if (-not $hasExited) {
+            try { $proc.Kill($true) } catch { }
+        }
+
+        if (-not $stdoutTask.IsCompleted -or -not $stderrTask.IsCompleted) {
+            [System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask), 300) | Out-Null
+        }
+
+        $stdout = if ($stdoutTask.IsCompleted) { $stdoutTask.Result } else { "" }
+        $stderr = if ($stderrTask.IsCompleted) { $stderrTask.Result } else { "" }
+        $combined = (@($stdout, $stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join "`n"
+        $exitCode = if ($hasExited) { $proc.ExitCode } else { -1 }
+
+        return [pscustomobject]@{
+            TimedOut = (-not $hasExited)
+            ExitCode = $exitCode
+            Output   = $combined.Trim()
+        }
+    } catch {
+        return [pscustomobject]@{ TimedOut = $false; ExitCode = -1; Output = $_.Exception.Message }
+    }
+}
+
+function Show-MdnsDiagnostics {
+    param([string]$TargetHost = $deviceHost)
+
+    $mdnsCheck = Invoke-AdbCapture -Arguments @("mdns", "check") -TimeoutMs 3000
+    $isMdnsOk = (-not $mdnsCheck.TimedOut) -and ($mdnsCheck.ExitCode -eq 0) -and ($mdnsCheck.Output -match 'mdns daemon version')
+
+    if ($isMdnsOk) {
+        Write-Host ""
+        Write-Host "mDNS Diagnostic: ADB mDNS daemon is healthy ($($mdnsCheck.Output)), but no Wireless Debugging service was discovered for $TargetHost." -ForegroundColor Yellow
+        Write-Host "  - Check that Wireless Debugging is enabled on the phone and both devices are on the same Wi-Fi (without AP/multicast isolation)." -ForegroundColor Yellow
+        return
+    }
+
+    $reason = if ($mdnsCheck.TimedOut) {
+        "adb mdns check timed out after 3000 ms (mDNS daemon unavailable or unresponsive)"
+    } elseif (-not [string]::IsNullOrWhiteSpace($mdnsCheck.Output)) {
+        $mdnsCheck.Output
+    } else {
+        "adb mdns check failed (exit code $($mdnsCheck.ExitCode))"
+    }
+
+    $adbVer = Invoke-AdbCapture -Arguments @("version") -TimeoutMs 1500
+    $verSummary = if (-not [string]::IsNullOrWhiteSpace($adbVer.Output)) {
+        (($adbVer.Output -split "`r?`n") | Where-Object { $_ -match '^(Version|Installed as)' }) -join " | "
+    } else {
+        "unknown"
+    }
+
+    Write-Host ""
+    Write-Host "mDNS Diagnostic: ADB mDNS daemon is NOT working ($reason)." -ForegroundColor Red
+    Write-Host "  Without a working mDNS daemon, ADB cannot discover Android 11+ dynamic Wireless Debugging ports and falls back to port $defaultPort." -ForegroundColor Yellow
+    Write-Host "  Installed ADB: $verSummary" -ForegroundColor Yellow
+    Write-Host "  Fix: Upgrade Android Platform-Tools / ADB (e.g. 'choco upgrade adb -y' in an elevated shell) so Openscreen mDNS works on Windows," -ForegroundColor Yellow
+    Write-Host "       or pass the phone's current IP:Port explicitly (e.g. 's ${TargetHost}:<port>')." -ForegroundColor Yellow
+}
+
 function Show-WirelessDebuggingHelp {
     Write-Host ""
     Write-Host "Android 11+ Wireless Debugging Help:" -ForegroundColor Yellow
@@ -417,6 +502,7 @@ function Start-ScrcpySession {
     }
 
     Write-Host "`nERROR: Could not establish a connection to $TargetHost after $MaxAttemptsCount attempts." -ForegroundColor Red
+    Show-MdnsDiagnostics -TargetHost $TargetHost
     Show-WirelessDebuggingHelp
     exit 1
 }
