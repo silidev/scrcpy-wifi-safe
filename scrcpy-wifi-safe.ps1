@@ -416,6 +416,15 @@ function Connect-AdbEndpoint {
     }
 }
 
+function Invoke-MinimizeAllWindows {
+    try {
+        (New-Object -ComObject Shell.Application).MinimizeAll()
+        Start-Sleep -Milliseconds 150
+    } catch {
+        Write-Host "Warning: failed to minimize windows: $_" -ForegroundColor Yellow
+    }
+}
+
 function Start-ScrcpyProcess {
     param([string]$TargetEndpoint)
 
@@ -435,6 +444,11 @@ function Start-ScrcpyProcess {
     $psi.UseShellExecute = $false
     foreach ($arg in $argsList) {
         $psi.ArgumentList.Add($arg)
+    }
+
+    $isInfoOnly = ($argsList -contains "-v") -or ($argsList -contains "--version") -or ($argsList -contains "-h") -or ($argsList -contains "--help")
+    if (-not $isInfoOnly) {
+        Invoke-MinimizeAllWindows
     }
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
