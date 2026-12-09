@@ -1,5 +1,7 @@
 # scrcpy-wifi-safe
 
+> **DEPRECATED:** This repository has been consolidated into **[scrcpyTools](https://github.com/silidev/scrcpyTools)** (see [scrcpy-wifi-safe in scrcpyTools](https://github.com/silidev/scrcpyTools/tree/main/scrcpy-wifi-safe)). Please use the new repository for all future updates.
+
 A PowerShell wrapper script that manages connections for scrcpy over Wi-Fi.
 
 ## Key Features
