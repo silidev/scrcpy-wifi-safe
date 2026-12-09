@@ -425,6 +425,21 @@ function Invoke-MinimizeAllWindows {
     }
 }
 
+function Stop-StaleScrcpyInstances {
+    # Stop any leftover scrcpy processes or wake-unlock-scrcpy hosts while keeping autoadb/AutoADB-plus alive
+    Stop-Process -Name "scrcpy" -Force -ErrorAction SilentlyContinue
+
+    $staleHosts = Get-CimInstance Win32_Process -Filter "Name = 'pwsh.exe' OR Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.ProcessId -ne $PID -and
+            $_.CommandLine -match 'wake-unlock-scrcpy\.ps1'
+        }
+
+    foreach ($proc in $staleHosts) {
+        Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Start-ScrcpyProcess {
     param([string]$TargetEndpoint)
 
@@ -448,6 +463,7 @@ function Start-ScrcpyProcess {
 
     $isInfoOnly = ($argsList -contains "-v") -or ($argsList -contains "--version") -or ($argsList -contains "-h") -or ($argsList -contains "--help")
     if (-not $isInfoOnly) {
+        Stop-StaleScrcpyInstances
         Invoke-MinimizeAllWindows
     }
 
